@@ -1,10 +1,22 @@
 from sqlalchemy import Integer, String, Column, create_engine, DateTime, ForeignKey
 from sqlalchemy.orm import Session, declarative_base
-from datetime import  datetime
+from datetime import  datetime,timedelta,timezone
+import jwt     # pyright:ignore
+from argon2 import PasswordHasher     # pyright:ignore
+from argon2.exceptions import VerifyMismatchError     # pyright:ignore
+
+ph = PasswordHasher()
 
 DB_path = "Elections.db"
 engine = create_engine(f"sqlite:///{DB_path}")
 Base = declarative_base()
+
+
+ACCESS_TOKEN_EXPIRY = 15
+REFRESH_TOKEN_EXPIRY = 7 * 24 * 60
+SECRET_CODE = "UF47T437"
+ALGORITHM = "HS256"
+
 
 class Candidates(Base):
     __tablename__ = "Candidates"
@@ -29,8 +41,13 @@ class Election(Base):
     id = Column(Integer, primary_key=True)
     phase = Column(String)
 
-Base.metadata.create_all(engine)
+class User(Base):
+    __tablename__ = "User"
+    User_id = Column(Integer, primary_key=True)
+    Username = Column(String, unique=True)
+    Password = Column(String)
 
+Base.metadata.create_all(engine)
 
 # getting all candidates with their positions and approved people only
 def get_all_candidates(position:str=None, approved_only:bool=False):
@@ -116,11 +133,14 @@ def approve_candidate(candidate_id:str):
 def withdraw_candidate(candidate_id:int,roll_no:str):
     session =Session(engine)
     candidate = session.query(Candidates).filter(Candidates.id == candidate_id, Candidates.roll_no == roll_no).first()
-    if candidate is not None:
+    if candidate is None:
         session.close()
         return None
-    if candidate.status == "nominated" and candidate.status == "approved":
-        candidate.status = "withdrawn"
+    if candidate.status not in ["nominated", "approved"]:
+        session.close()
+        return None
+    candidate.status = "withdrawn"
+
     session.commit()
     response = {
         "id": candidate.id,
@@ -144,8 +164,10 @@ def get_current_phase():
     return phase
 
 # move to the election next phase
+
+
 def move_to_next_phase():
-    session =Session(engine)
+    session = Session(engine)
     current_phase = session.query(Election).first()
     if current_phase is None:
         current_phase = Election(phase="nomination")
@@ -156,13 +178,14 @@ def move_to_next_phase():
         current_phase.phase = "closed"
     elif current_phase.phase == "closed":
         current_phase.phase = "results"
-    else:
-        current_phase= Election(phase="nomination")
-        session.add(current_phase)
-        current_phase = current_phase.phase
+    elif current_phase.phase == "results":
+        current_phase.phase = "nomination"
     session.commit()
+    phase = current_phase.phase
     session.close()
-    return current_phase
+    return phase
+
+
 
 #  Cast a vote: voter's roll number and candidate. The position comes from the candidate. 
 def cast_vote(voter_roll:str, candidate_id:int):
@@ -215,12 +238,75 @@ def get_results():
     results = []
     for candidate in candidates:
         total_votes = session.query(Votes).filter(Votes.candidate_id == candidate.id).count()
-        results={
+        results_item={
             "position": candidate.position,
             "candidate_id": candidate.id,
             "candidate_name": candidate.name,
             "votes": total_votes
         }
-        results.append(results)
+        results.append(results_item)
     session.close()
     return results
+
+# -------------Token--------------
+
+
+def verify_login(username, password):
+    session = Session(engine)
+    user = session.query(User).filter_by(Username=username).first()
+    if user is None:
+        session.close()
+        return False
+    try:
+        ph.verify(user.Password, password)
+    except VerifyMismatchError:
+        session.close()
+        return False
+    session.close()
+    access_token = create_token(username=username,token_type="access")
+    refresh_token = create_token(username=username,token_type="refresh")
+
+    return {"access_token": access_token,"refresh_token": refresh_token}
+
+
+
+
+def create_token(username: str, token_type: str):
+    
+    if token_type == "refresh":
+        time = REFRESH_TOKEN_EXPIRY
+    else:
+        time = ACCESS_TOKEN_EXPIRY
+
+    payload = {
+        "username": username,
+        "token_type": token_type,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=time)
+    }
+    return jwt.encode(payload=payload, key=SECRET_CODE, algorithm=ALGORITHM)
+
+def verify_token(token: str, token_type: str = "access"):
+    try:
+        payload = jwt.decode(jwt=token,key=SECRET_CODE,algorithms=[ALGORITHM])
+    except:
+        return False
+    
+    if payload["token_type"] == token_type:
+        return payload["username"]
+    return False
+
+
+def register_user(username: str, password: str):
+    session = Session(engine)                                         
+    user_exists = session.query(User).filter(User.Username == username).first()
+    if user_exists is not None:
+        session.close()
+        return False
+    session.add(User(Username=username,Password=ph.hash(password)))
+    session.commit()
+    session.close()
+    return True
+
+    # pyright:ignore
+
+
