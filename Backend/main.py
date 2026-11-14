@@ -49,7 +49,10 @@ def add_candidate(roll_no: str, name: str, position: str, manifesto: str):
 
 # E4 - PATCH - approve a candidate nomination
 @app.patch("/candidates/{candidate_id}/approve")   
-def approve_candidate(candidate_id: int):
+def approve_candidate(candidate_id: int,token:str = Header(None)):
+    username = functions.verify_token(token=token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token") 
     phase = functions.get_current_phase()
     if phase != "nomination":
         raise HTTPException(status_code=400, detail="Nominations are not currently open")
@@ -88,7 +91,10 @@ def get_current_phase():
 
 # E7 - PATCH - move to the next election phase
 @app.patch("/election/phase/next")
-def move_to_next_phase():
+def move_to_next_phase(token: str = Header(None)):
+    username = functions.verify_token(token=token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token")
     current_phase = functions.move_to_next_phase()
     if current_phase is None:
         raise HTTPException(status_code=400, detail="Election is already closed")
