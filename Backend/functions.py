@@ -1,6 +1,9 @@
 from sqlalchemy import Integer, String, Column, create_engine, DateTime, ForeignKey
 from sqlalchemy.orm import Session, declarative_base
-from datetime import  datetime
+from datetime import  datetime,timedelta,timezone
+import jwt     # pyright:ignore
+from argon2 import PasswordHasher     # pyright:ignore
+from argon2.exceptions import VerifyMismatchError     # pyright:ignore
 
 DB_path = "Elections.db"
 engine = create_engine(f"sqlite:///{DB_path}")
@@ -29,7 +32,19 @@ class Election(Base):
     id = Column(Integer, primary_key=True)
     phase = Column(String)
 
+class User(Base):
+    __tablename__ = "User"
+    User_id = Column(Integer, primary_key=True)
+    Username = Column(String, unique=True)
+    Password = Column(String)
+
 Base.metadata.create_all(engine)
+
+ph = PasswordHasher()
+ACCESS_TOKEN_EXPIRY = 15
+REFRESH_TOKEN_EXPIRY = 7 * 24 * 60
+SECRET_CODE = "UF47T437"
+ALGORITHM = "HS256"
 
 
 # getting all candidates with their positions and approved people only
@@ -225,3 +240,36 @@ def get_results():
     session.close()
     return results
 
+# -------------Token--------------
+
+
+def create_token(username: str, token_type: str):
+    time = REFRESH_TOKEN_EXPIRY 
+    if token_type == "refresh":
+        time = REFRESH_TOKEN_EXPIRY
+    payload = {
+        "username": username,
+        "token_type": token_type,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=time)
+    }
+    return jwt.encode(payload=payload, key=SECRET_CODE, algorithm=ALGORITHM)
+
+def verify_token(token: str, token_type: str = "access"):
+    if not token:
+        return False
+    try:
+        payload = jwt.decode(jwt=token, key=SECRET_CODE, algorithms=[ALGORITHM])
+        if payload.get("token_type") == token_type:
+            return payload.get("username")
+        return False
+    except jwt.PyJWTError:
+        return False
+
+def register_user(username: str, password: str):
+    session = Session(engine)                                         
+    user_exists = session.query(User).filter(User.Username == username).first()
+    if user_exists is not None:
+        session.close()
+        return False
+
+    # pyright:ignore

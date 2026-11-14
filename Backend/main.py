@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException,Header,Body
 from fastapi.middleware.cors import CORSMiddleware
 import functions
 
@@ -123,3 +123,31 @@ def get_results():
     if phase != "closed":
         raise HTTPException(status_code=403, detail="Election is not closed yet")
     return functions.get_results()
+
+
+
+
+# --------------- AUTHENTICATION ENDPOINTS ---------------
+@app.post("/register", status_code=201)
+def register_user(username: str = Body(), password: str = Body()):
+    if not functions.register_user(username=username, password=password):
+        raise HTTPException(status_code=400, detail="User already exists")
+    return {"message": "User registered successfully"}
+
+
+@app.post("/login")
+def login(username: str = Body(), password: str = Body()):
+    tokens = functions.verify_login(username=username, password=password)
+    if not tokens:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    return tokens
+
+
+@app.post("/refresh")
+def refresh(refresh_token: str = Header(None)):
+    # Make sure verify_token in functions.py uses token_type="refresh"
+    username = functions.verify_token(token=refresh_token, token_type="refresh")
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    access_token = functions.create_token(username=username, token_type="access")
+    return {"access_token": access_token} 
