@@ -128,24 +128,24 @@ def approve_candidate(candidate_id:str):
     return response
 
 # withdraw a nomination.
-def withdraw_candidate(candidate_id:int,roll_no:str):
-    session =Session(engine)
-    candidate = session.query(Candidates).filter(Candidates.id == candidate_id, Candidates.roll_no == roll_no).first()
+def withdraw_candidate(candidate_id: int):
+    session = Session(engine)
+    candidate = session.query(Candidates).filter(Candidates.id == candidate_id).first()
+    response = None
     if candidate is not None:
-        session.close()
-        return None
-    if candidate.status == "nominated" and candidate.status == "approved":
-        candidate.status = "withdrawn"
-    session.commit()
-    response = {
-        "id": candidate.id,
-        "roll_no": candidate.roll_no,
-        "name": candidate.name,
-        "status": candidate.status,
-        "position": candidate.position
-    }
+        if candidate.status == "nominated" or candidate.status == "approved":
+            candidate.status = "withdrawn"
+            session.commit()
+            response = {
+                "id": candidate.id,
+                "roll_no": candidate.roll_no,
+                "name": candidate.name,
+                "status": candidate.status,
+                "position": candidate.position
+            }
     session.close()
     return response
+
 
 # show the current election phase
 def get_current_phase():
@@ -225,34 +225,34 @@ def get_student_votes(roll_no):
 
 # Get the results: for each position, the votes for each candidate and the winner. 
 def get_results():
-    session =Session(engine)
+    session = Session(engine)
     candidates = session.query(Candidates).filter(Candidates.status == "approved").all()
-    results = []
+    results = [] 
     for candidate in candidates:
         total_votes = session.query(Votes).filter(Votes.candidate_id == candidate.id).count()
-        results={
+        candidate_data = {
             "position": candidate.position,
             "candidate_id": candidate.id,
             "candidate_name": candidate.name,
             "votes": total_votes
         }
-        results.append(results)
+        results.append(candidate_data)
     session.close()
     return results
+
 
 # -------------Token--------------
 
 
 def create_token(username: str, token_type: str):
-    time = REFRESH_TOKEN_EXPIRY 
-    if token_type == "refresh":
-        time = REFRESH_TOKEN_EXPIRY
+    expiry_minutes = REFRESH_TOKEN_EXPIRY if token_type == "refresh" else ACCESS_TOKEN_EXPIRY
     payload = {
         "username": username,
         "token_type": token_type,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=time)
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=expiry_minutes)
     }
     return jwt.encode(payload=payload, key=SECRET_CODE, algorithm=ALGORITHM)
+
 
 def verify_token(token: str, token_type: str = "access"):
     if not token:
@@ -266,10 +266,33 @@ def verify_token(token: str, token_type: str = "access"):
         return False
 
 def register_user(username: str, password: str):
-    session = Session(engine)                                         
+    session = Session(engine)
     user_exists = session.query(User).filter(User.Username == username).first()
     if user_exists is not None:
         session.close()
         return False
+    
+    hashed_password = ph.hash(password)
+    new_user = User(Username=username, Password=hashed_password)
+    session.add(new_user)
+    session.commit()
+    session.close()
+    return True
 
-    # pyright:ignore
+
+
+def verify_login(username: str, password: str):
+    session = Session(engine)
+    user = session.query(User).filter(User.Username == username).first()
+    if user is None:
+        session.close()
+        return None
+    try:
+        ph.verify(user.Password, password)
+        access_token = create_token(username, "access")
+        refresh_token = create_token(username, "refresh")
+        session.close()
+        return {"access_token": access_token, "refresh_token": refresh_token}
+    except VerifyMismatchError:
+        session.close()
+        return None

@@ -69,25 +69,24 @@ def approve_candidate(candidate_id: int,token:str = Header(None)):
     return response
 
 # E5 - PATCH - withdraw a candidate nomination
-
 @app.patch("/candidates/{candidate_id}/withdraw")
 def withdraw_candidate(candidate_id: int):
     candidate = functions.get_candidate_by_id(candidate_id)
     if candidate is None:
         raise HTTPException(status_code=404, detail="Candidate is not found")
-    if candidate["status"] != "nominated":
-        raise HTTPException(status_code=400, detail="Candidate is not nominated")
-    if candidate["status"] == "withdrawn":
-        raise HTTPException(status_code=400, detail="Candidate is already withdrawn")
+    if candidate["status"] not in ["nominated", "approved"]:
+        raise HTTPException(status_code=400, detail="Candidate cannot be withdrawn from current status")
     response = functions.withdraw_candidate(candidate_id=candidate_id)
     if response is None:
         raise HTTPException(status_code=400, detail="Candidate is already withdrawn")
     return response
 
+
 # E6 - GET - the current election phase
 @app.get("/election/phase")
 def get_current_phase():
-    return functions.get_current_phase()
+    return {"phase": functions.get_current_phase()}
+
 
 # E7 - PATCH - move to the next election phase
 @app.patch("/election/phase/next")
@@ -98,7 +97,8 @@ def move_to_next_phase(token: str = Header(None)):
     current_phase = functions.move_to_next_phase()
     if current_phase is None:
         raise HTTPException(status_code=400, detail="Election is already closed")
-    return current_phase
+    return {"current_phase": current_phase}
+
 
 # E8 - POST - cast a vote
 @app.post("/votes")
@@ -108,10 +108,14 @@ def cast_vote(voter_roll:str, candidate_id:int):
         raise HTTPException(status_code=400, detail="Voting is not currently open")
     candidate = functions.get_candidate_by_id(candidate_id)
     if candidate is None:
-        raise HTTPException(status_code=404, detail="Candidate not found")  
+        raise HTTPException(status_code=404, detail="Candidate not found")
     if candidate["status"] != "approved":
-        raise HTTPException(status_code=400, detail="Candidate is not approved")
-    return functions.cast_vote(voter_roll=voter_roll, candidate_id=candidate_id)
+        raise HTTPException(status_code=400, detail="Candidate is not approved")       
+    response = functions.cast_vote(voter_roll=voter_roll, candidate_id=candidate_id)
+    if response is None:
+        raise HTTPException(status_code=400, detail="Vote casting rejected ")
+    return response
+
 
 # E9 - GET - get the positions alredy voted by a voter
 @app.get("/votes/{voter_roll}")
