@@ -21,7 +21,7 @@ def hello():
 # E1 - get - candidates with position and approved people only
 
 @app.get("/candidates")
-def get_candidates(position: str = None, approved_only: bool = False):
+def get_candidates(position: str = None, approved_only: bool = False,):
     allowed_positions = ["class_rep","sports_secretary","cultural_secretary","tech_secretary"]
     if position is not None and position not in allowed_positions:
         raise HTTPException(status_code=400, detail="Invalid position")
@@ -38,7 +38,10 @@ def get_candidate(candidate_id: int):
 
 # E3 - post - add candidates
 @app.post("/candidates")
-def add_candidate(roll_no: str, name: str, position: str, manifesto: str):
+def add_candidate(roll_no: str, name: str, position: str, manifesto: str,token:str = Header(None)):
+    username = functions.verify_token(token=token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token")     
     allowed_positions = ["class_rep","sports_secretary","cultural_secretary","tech_secretary"]
     phase = functions.get_current_phase()
     if phase != "nomination":
@@ -70,7 +73,10 @@ def approve_candidate(candidate_id: int,token:str = Header(None)):
 
 # E5 - PATCH - withdraw a candidate nomination
 @app.patch("/candidates/{candidate_id}/withdraw")
-def withdraw_candidate(candidate_id: int):
+def withdraw_candidate(candidate_id: int,token :str = Header(None)):
+    username = functions.verify_token(token=token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token") 
     candidate = functions.get_candidate_by_id(candidate_id)
     if candidate is None:
         raise HTTPException(status_code=404, detail="Candidate is not found")
