@@ -72,7 +72,7 @@ def get_all_candidates(position:str=None, approved_only:bool=False):
 
 # getting candidate by candidate id
 
-def get_candidate_by_id(candidate_id:str):
+def get_candidate_by_id(candidate_id:int):
     session = Session(engine)
     candidate = session.query(Candidates).filter(Candidates.id == candidate_id).first()
     if candidate is not None:
@@ -110,27 +110,31 @@ def nominate_candidate(roll_no:str, name:str, position:str, manifesto:str):
     return response
 
 # Approve a nomination. 
-def approve_candidate(candidate_id:str):
-    session =Session(engine)
+def approve_candidate(candidate_id: int):
+    session = Session(engine)
     candidate = session.query(Candidates).filter(Candidates.id == candidate_id).first()
-    if candidate is not None:
-        if candidate.status == "nominated":
-            candidate.status = "approved"
+    if candidate is None:
+        session.close()
+        return None
+    if candidate.status != "nominated":
+        session.close()
+        return None
+    candidate.status = "approved"
     session.commit()
     response = {
-            "id": candidate.id,
-            "roll_no": candidate.roll_no,
-            "name": candidate.name,
-            "status": candidate.status,
-            "position": candidate.position
-        }
+        "id": candidate.id,
+        "roll_no": candidate.roll_no,
+        "name": candidate.name,
+        "status": candidate.status,
+        "position": candidate.position
+    }
     session.close()
     return response
 
 # withdraw a nomination.
-def withdraw_candidate(candidate_id: int):
+def withdraw_candidate(roll_no: str):
     session = Session(engine)
-    candidate = session.query(Candidates).filter(Candidates.id == candidate_id).first()
+    candidate = session.query(Candidates).filter(Candidates.roll_no == roll_no).first()
     response = None
     if candidate is not None:
         if candidate.status == "nominated" or candidate.status == "approved":
@@ -150,7 +154,7 @@ def withdraw_candidate(candidate_id: int):
 # show the current election phase
 def get_current_phase():
     session =Session(engine)
-    current_phase = session.query(Election).first()
+    current_phase = session.query(Election).order_by(Election.id).first()
     if current_phase is not None:
         phase = current_phase.phase
     else:
@@ -160,8 +164,8 @@ def get_current_phase():
 
 # move to the election next phase
 def move_to_next_phase():
-    session =Session(engine)
-    current_phase = session.query(Election).first()
+    session = Session(engine)
+    current_phase = session.query(Election).order_by(Election.id).first()
     if current_phase is None:
         current_phase = Election(phase="nomination")
         session.add(current_phase)
@@ -170,14 +174,17 @@ def move_to_next_phase():
     elif current_phase.phase == "voting":
         current_phase.phase = "closed"
     elif current_phase.phase == "closed":
-        current_phase.phase = "results"
+        session.query(Votes).delete()
+        session.query(Candidates).delete()
+        current_phase.phase = "nomination"
     else:
-        current_phase= Election(phase="nomination")
-        session.add(current_phase)
-        current_phase = current_phase.phase
+        session.close()
+        return None
     session.commit()
+    phase = current_phase.phase
     session.close()
-    return current_phase
+    return phase
+
 
 #  Cast a vote: voter's roll number and candidate. The position comes from the candidate. 
 def cast_vote(voter_roll:str, candidate_id:int):
@@ -206,7 +213,6 @@ def cast_vote(voter_roll:str, candidate_id:int):
         "voter_roll": new_vote.voter_roll,
         "voted_on": new_vote.voted_on
     }
-    session.commit()
     session.close()
     return response
 

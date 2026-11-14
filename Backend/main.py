@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException,Header,Body
 from fastapi.middleware.cors import CORSMiddleware
 import functions
-
+from pydantic import BaseModel, Field
 app = FastAPI()
 
 app.add_middleware(
@@ -13,6 +13,28 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"]
 )
+
+class CandidateCreate(BaseModel):
+    roll_no: str
+    name: str
+    position: str
+    manifesto: str
+
+
+class UserRegister(BaseModel):
+    username: str
+    password: str = Field(min_length=8)
+
+
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+
+class VoteCreate(BaseModel):
+    voter_roll: str
+    candidate_id: int
+
 
 @app.get("/")
 def hello():
@@ -72,19 +94,17 @@ def approve_candidate(candidate_id: int,token:str = Header(None)):
     return response
 
 # E5 - PATCH - withdraw a candidate nomination
-@app.patch("/candidates/{candidate_id}/withdraw")
-def withdraw_candidate(candidate_id: int,token :str = Header(None)):
+@app.patch("/candidates/withdraw/{roll_no}")
+def withdraw_candidate(roll_no: str, token: str = Header(None)):
     username = functions.verify_token(token=token)
     if not username:
-        raise HTTPException(status_code=401, detail="Invalid token") 
-    candidate = functions.get_candidate_by_id(candidate_id)
-    if candidate is None:
-        raise HTTPException(status_code=404, detail="Candidate is not found")
-    if candidate["status"] not in ["nominated", "approved"]:
-        raise HTTPException(status_code=400, detail="Candidate cannot be withdrawn from current status")
-    response = functions.withdraw_candidate(candidate_id=candidate_id)
+        raise HTTPException(status_code=401,detail="Invalid token")
+    phase = functions.get_current_phase()
+    if phase != "nomination":
+        raise HTTPException(status_code=400,detail="Withdrawals are not currently open")
+    response = functions.withdraw_candidate(roll_no=roll_no)
     if response is None:
-        raise HTTPException(status_code=400, detail="Candidate is already withdrawn")
+        raise HTTPException(status_code=400,detail="Candidate not found or cannot be withdrawn")
     return response
 
 
@@ -99,11 +119,11 @@ def get_current_phase():
 def move_to_next_phase(token: str = Header(None)):
     username = functions.verify_token(token=token)
     if not username:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise HTTPException(status_code=401,detail="Invalid token")
     current_phase = functions.move_to_next_phase()
     if current_phase is None:
-        raise HTTPException(status_code=400, detail="Election is already closed")
-    return {"current_phase": current_phase}
+        raise HTTPException(status_code=400,detail="Invalid election phase")
+    return {"message": "Election phase updated successfully","current_phase": current_phase}
 
 
 # E8 - POST - cast a vote
