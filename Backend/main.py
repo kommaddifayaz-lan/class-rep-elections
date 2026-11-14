@@ -64,19 +64,18 @@ def login(data: LoginData):
 @app.post("/refresh")
 def refresh(refresh_token: str = Header(None)):
     # Make sure verify_token in functions.py uses token_type="refresh"
-    username = functions.verify_token(token=refresh_token, token_type="refresh")
-    if not username:
+    payload = functions.verify_token(token=refresh_token, token_type="refresh")
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
-    access_token = functions.create_token(username=username, token_type="access")
-    return {"access_token": access_token} 
-
+    access_token = functions.create_token(username=payload["username"],token_type="access")
+    return {"access_token": access_token}
 
 # E1 - get - candidates with position and approved people only
 
 @app.get("/Candidates")
 def get_candidates(position: str = None, approved_only: bool = False,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
     allowed_positions = ["class_rep","sports_secretary","cultural_secretary","tech_secretary"]
     if position is not None and position not in allowed_positions:
@@ -88,8 +87,8 @@ def get_candidates(position: str = None, approved_only: bool = False,token: str 
 
 @app.get("/Candidates/{candidate_id}")     
 def get_candidate(candidate_id,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
     candidate = functions.get_candidate_by_id(candidate_id)
     if candidate is None:
@@ -101,9 +100,13 @@ def get_candidate(candidate_id,token: str = Header(None)):
 
 @app.post("/Candidates")
 def add_candidate(data: CandidateData,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "student":
+        raise HTTPException(status_code=403, detail="Only students can nominate candidates")
+    if data.roll_no != payload["username"]:
+        raise HTTPException(status_code=403, detail="You can only nominate yourself")
     allowed_positions = ["class_rep","sports_secretary","cultural_secretary","tech_secretary"]
     if data.position not in allowed_positions:
         raise HTTPException(status_code=422, detail="Invalid position")
@@ -117,9 +120,11 @@ def add_candidate(data: CandidateData,token: str = Header(None)):
 
 @app.patch("/Candidates/{candidate_id}/approve")   
 def approve_candidate(candidate_id,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "election_commission":
+        raise HTTPException(status_code=403,detail="Only Election Commission can approve candidates")
     phase = functions.get_current_phase()
     if phase != "nomination":
         raise HTTPException(status_code=400, detail="Nominations are not currently open")
@@ -136,31 +141,31 @@ def approve_candidate(candidate_id,token: str = Header(None)):
 # E5 - PATCH - withdraw a candidate nomination
 
 @app.patch("/Candidates/{candidate_id}/withdraw")
-def withdraw_candidate(data:VoteData,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+def withdraw_candidate(data: VoteData, token: str = Header(None)):
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "student":
+        raise HTTPException(status_code=403, detail="Only students can withdraw nominations")
     phase = functions.get_current_phase()
     if phase != "nomination":
         raise HTTPException(status_code=400, detail="Nominations are not currently open")
-    if data.roll_no != functions.get_candidate_by_id(data.candidate_id)["roll_no"]:
-        raise HTTPException(status_code=403, detail="You are not authorized to withdraw this candidate")
     candidate = functions.get_candidate_by_id(data.candidate_id)
-    if candidate["status"] != "approved" and candidate["status"] != "nominated":
-        raise HTTPException(status_code=400, detail="Candidate is not nominated")
-    if candidate["status"] == "withdrawn":
-        raise HTTPException(status_code=400, detail="Candidate is already withdrawn")
     if candidate is None:
         raise HTTPException(status_code=404, detail="Candidate not found")
-    return functions.withdraw_candidate(candidate_id=data.candidate_id, roll_no=data.roll_no)
+    if candidate["roll_no"] != payload["username"]:
+        raise HTTPException(status_code=403, detail="You are not authorized to withdraw this candidate")
+    if candidate["status"] not in ["approved", "nominated"]:
+        raise HTTPException(status_code=400, detail="Candidate cannot be withdrawn")
 
+    return functions.withdraw_candidate(candidate_id=data.candidate_id,roll_no=payload["username"])
 
 # E6 - GET - the current election phase
 
 @app.get("/Election/phase")
 def get_election_phase(token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
     return functions.get_current_phase()
 
@@ -169,9 +174,11 @@ def get_election_phase(token: str = Header(None)):
 
 @app.patch("/Election/phase/next")
 def move_to_next_phase(token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "election_commission":
+        raise HTTPException(status_code=403,detail="Only Election Commission can change election phases")
     return functions.move_to_next_phase()
 
 
@@ -179,14 +186,17 @@ def move_to_next_phase(token: str = Header(None)):
 # E8 - POST - cast a vote
 
 @app.post("/Votes")
-def cast_vote(voter_roll:str, candidate_id:int,token: str = Header(None)):   
-    username = functions.verify_token(token=token)
-    if not username:
+def cast_vote(data: VoteData,token: str = Header(None)):   
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "student":
+        raise HTTPException(status_code=403, detail="Only students can vote")
+    voter_roll = payload["username"]
     phase = functions.get_current_phase()
     if phase != "voting":
         raise HTTPException(status_code=400, detail="Voting is not currently open")
-    candidate = functions.get_candidate_by_id(candidate_id)
+    candidate = functions.get_candidate_by_id(data.candidate_id)
     if candidate is None:
         raise HTTPException(status_code=404, detail="Candidate not found")  
     if candidate["status"] != "approved":
@@ -194,19 +204,20 @@ def cast_vote(voter_roll:str, candidate_id:int,token: str = Header(None)):
     positions = functions.get_student_votes(voter_roll)
     if candidate["position"] in positions:
         raise HTTPException(status_code=400, detail="You have already voted for this position")
-    return functions.cast_vote(voter_roll=voter_roll, candidate_id=candidate_id)
+    return functions.cast_vote(voter_roll=voter_roll, candidate_id=data.candidate_id)
 
 
 # E9 - GET - get the positions alredy voted by a voter
 
 @app.get("/Votes/{voter_roll}")
 def get_positions_voted(voter_roll,token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
-    phase = functions.get_current_phase()
-    if phase != "voting":
-        raise HTTPException(status_code=400, detail="Voting is not currently open")
+    if payload["role"] != "student":
+        raise HTTPException(status_code=403, detail="Only students can view voting history")
+    if voter_roll != payload["username"]:
+        raise HTTPException(status_code=403, detail="You can only view your own voting history")
     return functions.get_student_votes (roll_no=voter_roll)
                             
 
@@ -214,9 +225,11 @@ def get_positions_voted(voter_roll,token: str = Header(None)):
 
 @app.get("/Results")
 def get_results(token: str = Header(None)):
-    username = functions.verify_token(token=token)
-    if not username:
+    payload = functions.verify_token(token=token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload["role"] != "election_commission":
+        raise HTTPException(status_code=403, detail="Only Election Commission can view results")
     phase = functions.get_current_phase()
     if phase != "results":
         raise HTTPException(status_code=400, detail="Results are not currently available")  
