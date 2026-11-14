@@ -24,6 +24,7 @@ class CandidateCreate(BaseModel):
 class UserRegister(BaseModel):
     username: str
     password: str = Field(min_length=8)
+    roll_no: str
 
 
 class UserLogin(BaseModel):
@@ -60,17 +61,17 @@ def get_candidate(candidate_id: int):
 
 # E3 - post - add candidates
 @app.post("/candidates")
-def add_candidate(roll_no: str, name: str, position: str, manifesto: str,token:str = Header(None)):
+def add_candidate(data: CandidateCreate, token: str = Header(None)):
     username = functions.verify_token(token=token)
     if not username:
-        raise HTTPException(status_code=401, detail="Invalid token")     
+        raise HTTPException(status_code=401, detail="Invalid token")
     allowed_positions = ["class_rep","sports_secretary","cultural_secretary","tech_secretary"]
     phase = functions.get_current_phase()
     if phase != "nomination":
         raise HTTPException(status_code=400, detail="Nominations are not currently open")
-    if position not in allowed_positions:
+    if data.position not in allowed_positions:
         raise HTTPException(status_code=400, detail="Invalid position")
-    return functions.nominate_candidate(roll_no=roll_no, name=name, position=position, manifesto=manifesto)
+    return functions.nominate_candidate(roll_no=data.roll_no,name=data.name,position=data.position,manifesto=data.manifesto)
 
 # E4 - PATCH - approve a candidate nomination
 @app.patch("/candidates/{candidate_id}/approve")   
@@ -86,8 +87,6 @@ def approve_candidate(candidate_id: int,token:str = Header(None)):
         raise HTTPException(status_code=404, detail="Candidate is not found")
     if candidate["status"] != "nominated":
         raise HTTPException(status_code=400, detail="Candidate is not nominated")
-    if candidate["status"] == "approved":
-        raise HTTPException(status_code=400, detail="Candidate is already approved")
     response = functions.approve_candidate(candidate_id=candidate_id)
     if response is None:
         raise HTTPException(status_code=400, detail="Candidate is already approved")
@@ -128,19 +127,19 @@ def move_to_next_phase(token: str = Header(None)):
 
 # E8 - POST - cast a vote
 @app.post("/votes")
-def cast_vote(voter_roll:str, candidate_id:int):
-    phase = functions.get_current_phase()
-    if phase != "voting":
+def cast_vote(voter_roll: str, candidate_id: int):
+    if functions.get_current_phase() != "voting":
         raise HTTPException(status_code=400, detail="Voting is not currently open")
     candidate = functions.get_candidate_by_id(candidate_id)
-    if candidate is None:
-        raise HTTPException(status_code=404, detail="Candidate not found")
-    if candidate["status"] != "approved":
-        raise HTTPException(status_code=400, detail="Candidate is not approved")       
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")   
+    if candidate.get("status") != "approved":
+        raise HTTPException(status_code=400, detail="Candidate is not approved")
     response = functions.cast_vote(voter_roll=voter_roll, candidate_id=candidate_id)
-    if response is None:
-        raise HTTPException(status_code=400, detail="Vote casting rejected ")
+    if not response:
+        raise HTTPException(status_code=400, detail="Vote casting rejected")
     return response
+
 
 
 # E9 - GET - get the positions alredy voted by a voter
@@ -165,19 +164,18 @@ def get_results():
 
 # --------------- AUTHENTICATION ENDPOINTS ---------------
 @app.post("/register", status_code=201)
-def register_user(username: str = Body(), password: str = Body()):
-    if not functions.register_user(username=username, password=password):
+def register_user(user: UserRegister):
+    if not functions.register_user(username=user.username,password=user.password,roll_no=user.roll_no):
         raise HTTPException(status_code=400, detail="User already exists")
     return {"message": "User registered successfully"}
 
 
 @app.post("/login")
-def login(username: str = Body(), password: str = Body()):
-    tokens = functions.verify_login(username=username, password=password)
+def login(user: UserLogin):
+    tokens = functions.verify_login(username=user.username,password=user.password)
     if not tokens:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     return tokens
-
 
 @app.post("/refresh")
 def refresh(refresh_token: str = Header(None)):

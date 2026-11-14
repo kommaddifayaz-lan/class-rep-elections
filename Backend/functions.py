@@ -37,6 +37,8 @@ class User(Base):
     User_id = Column(Integer, primary_key=True)
     Username = Column(String, unique=True)
     Password = Column(String)
+    roll_no = Column(String)
+    role = Column(String, default="student")
 
 Base.metadata.create_all(engine)
 
@@ -271,7 +273,7 @@ def verify_token(token: str, token_type: str = "access"):
     except jwt.PyJWTError:
         return False
 
-def register_user(username: str, password: str):
+def register_user(username, password, roll_no):
     session = Session(engine)
     user_exists = session.query(User).filter(User.Username == username).first()
     if user_exists is not None:
@@ -279,7 +281,7 @@ def register_user(username: str, password: str):
         return False
     
     hashed_password = ph.hash(password)
-    new_user = User(Username=username, Password=hashed_password)
+    new_user = User(Username=username,Password=hashed_password,roll_no=roll_no,role="student")
     session.add(new_user)
     session.commit()
     session.close()
